@@ -1,0 +1,8 @@
+# Copy to local.properties and fill in. Never commit the real file.
+# Android SDK location (Windows form; escape the colon):
+sdk.dir=C\:\\Users\\<you>\\AppData\\Local\\Android\\Sdk
+
+# Z.ai (OpenAI-compatible). Leave the key empty to run local guidance only.
+zai.api.url=https://api.z.ai/api/coding/paas/v4
+zai.api.key=
+zai.model=glm-5.3-flash

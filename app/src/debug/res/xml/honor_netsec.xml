@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Debug builds only. The office network terminates TLS with the Hihonor gateway CA;
+  trusting that one CA here keeps verification on for everything else. Release builds
+  use the platform store and nothing from this folder.
+-->
+<network-security-config>
+    <base-config>
+        <trust-anchors>
+            <certificates src="@raw/hihonor_gateway_ca" />
+            <certificates src="system" />
+        </trust-anchors>
+    </base-config>
+</network-security-config>

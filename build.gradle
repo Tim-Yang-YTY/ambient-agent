@@ -1,0 +1,10 @@
+// Ball Tracker — the floating ball from Andee, and nothing else: it follows what the
+// person does on their phone and says so as a stream of events. It never taps for them.
+//
+// Single module, no libraries beyond the Android framework: the ball is plain Kotlin +
+// GLES 2.0, the tracker is an AccessibilityService, the event stream is org.json.
+
+plugins {
+    alias(libs.plugins.androidApplication) apply false
+    id 'org.jetbrains.kotlin.android' version '2.1.21' apply false
+}

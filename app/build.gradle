@@ -1,0 +1,49 @@
+plugins {
+    alias(libs.plugins.androidApplication)
+    id 'org.jetbrains.kotlin.android'
+}
+
+// The copy model's key lives in local.properties (gitignored), never in source.
+def localProps = new Properties()
+def localFile = rootProject.file('local.properties')
+if (localFile.exists()) localFile.withInputStream { localProps.load(it) }
+
+android {
+    namespace 'app.balltracker'
+    compileSdk 34
+
+    buildFeatures { buildConfig true }
+
+    defaultConfig {
+        applicationId "app.balltracker"
+        // 30 (Android 11): the ball's overlay flags and the tracker's window queries are
+        // written against it, and it is where `takeScreenshot` arrives if screenshots
+        // are ever wanted here.
+        minSdk 30
+        targetSdk 34
+        versionCode 3
+        versionName "0.3.0"
+
+        buildConfigField "String", "ZAI_KEY", "\"${localProps.getProperty('zai.api.key', '')}\""
+        buildConfigField "String", "ZAI_URL", "\"${localProps.getProperty('zai.api.url', 'https://api.z.ai/api/coding/paas/v4')}\""
+        buildConfigField "String", "ZAI_MODEL", "\"${localProps.getProperty('zai.model', 'glm-5.3-flash')}\""
+    }
+
+    buildTypes {
+        release {
+            minifyEnabled false
+        }
+    }
+
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_1_8
+        targetCompatibility JavaVersion.VERSION_1_8
+    }
+    kotlinOptions {
+        jvmTarget = '1.8'
+    }
+}
+
+dependencies {
+    implementation 'com.squareup.okhttp3:okhttp:4.12.0'
+}

@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">跟随球</string>
+    <string name="accessibility_service_label">跟随球</string>
+    <string name="accessibility_service_description">感知前台界面和操作，在需要时提示下一步。所有点击由你完成。事件记录保存在本机。配置云模型后，目标和候选控件文字可能发送到模型服务。手动选择实时指引后，目标、控件文字及可选的当前应用窗口画面会发送至阿里云百炼。</string>
+
+    <string name="status_following">正在感知 · 随时可暂停</string>
+    <string name="status_paused">已暂停</string>
+    <string name="status_accessibility_off">还没开「无障碍」里的跟随球，球还出不来</string>
+    <string name="status_overlay_off">还没给「显示在其他应用上层」，球画不出来</string>
+    <string name="open_accessibility">去开无障碍</string>
+    <string name="open_overlay">去给悬浮窗权限</string>
+    <string name="pause">暂停跟随</string>
+    <string name="resume">继续跟随</string>
+    <string name="where_events_go">调试事件写入本机日志、应用 tracker/ 目录和 127.0.0.1:9300。可能包含应用名称、控件文字和桌面图标。</string>
+    <string name="proactive_on">主动提示：开</string>
+    <string name="proactive_off">主动提示：关</string>
+    <string name="cloud_on">联网生成提示文案：开</string>
+    <string name="cloud_off">联网生成提示文案：关</string>
+    <string name="learned_title">它学到的</string>
+    <string name="events_title">最近的事件</string>
+    <string name="no_events_yet">还没有事件。回桌面翻两页，或者点开一个应用试试。</string>
+</resources>

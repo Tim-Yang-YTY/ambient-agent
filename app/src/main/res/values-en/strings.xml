@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Trail Ball</string>
+    <string name="accessibility_service_label">Trail Ball</string>
+    <string name="accessibility_service_description">Uses screen content and interaction events to offer guidance. You perform every tap. Events are logged locally. A configured cloud model may receive your request and control labels. In Live mode the goal, filtered labels and optional app window images are sent to Alibaba Cloud.</string>
+
+    <string name="status_following">Active · double-tap to pause</string>
+    <string name="status_paused">Paused</string>
+    <string name="status_accessibility_off">Trail Ball is not enabled under Accessibility, so there is no ball yet</string>
+    <string name="status_overlay_off">「Display over other apps」 is not granted, so the ball cannot be drawn</string>
+    <string name="open_accessibility">Open Accessibility settings</string>
+    <string name="open_overlay">Grant the overlay permission</string>
+    <string name="pause">Pause following</string>
+    <string name="resume">Resume following</string>
+    <string name="where_events_go">Local debugging logs, tracker/ and localhost:9300 may contain app names, control labels and launcher icons.</string>
+    <string name="proactive_on">Proactive help: on</string>
+    <string name="proactive_off">Proactive help: off</string>
+    <string name="cloud_on">Cloud copy: on</string>
+    <string name="cloud_off">Cloud copy: off</string>
+    <string name="learned_title">What it has learned</string>
+    <string name="events_title">Recent events</string>
+    <string name="no_events_yet">No events yet. Swipe a home page or open an app.</string>
+</resources>

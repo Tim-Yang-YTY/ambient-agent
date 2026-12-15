@@ -1,0 +1,22 @@
+# Local SDK path and API key
+local.properties
+
+# Build output
+.gradle/
+build/
+app/build/
+*.apk
+*.aab
+
+# IDE
+.idea/
+*.iml
+captures/
+
+# Test state
+tools/token.txt
+tools/runs/
+*.log
+
+# Kotlin/Gradle session caches
+.kotlin/

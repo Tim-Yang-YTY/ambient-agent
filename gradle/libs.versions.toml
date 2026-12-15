@@ -1,0 +1,6 @@
+[versions]
+# The versions Andee builds with, so the two projects share one Gradle cache.
+agp = "8.3.1"
+
+[plugins]
+androidApplication = { id = "com.android.application", version.ref = "agp" }
