@@ -110,14 +110,6 @@ class MainActivity : Activity() {
             },
         )
 
-        card.addView(section("Qwen 实时指引"))
-        val realtimePanel = panel(card)
-        linkRow(realtimePanel,"配置百炼连接") { LiveSetup.show(this) }
-        realtimePanel.addView(TextView(this).apply {
-            text = "默认本地。点悬浮球后，可单独开启本次实时指引。切换应用或点顶部 × 结束。"
-            textSize = AndeeSkin.CAPTION_SP
-            setTextColor(AndeeSkin.MUTED)
-        })
         card.addView(section("适时提醒"))
         val activePanel = panel(card)
         nudgeSeg = segRow(
@@ -144,6 +136,7 @@ class MainActivity : Activity() {
             setTextColor(AndeeSkin.MUTED)
             setPadding(0, dp(8), 0, dp(8))
         })
+        linkRow(activePanel, "配置实时语音与屏幕指引") { LiveSetup.show(this) }
         if (BuildConfig.ZAI_KEY.isBlank()) {
             activePanel.getChildAt(activePanel.indexOfChild(cloudSeg) - 1).visibility = View.GONE
             cloudSeg.visibility = View.GONE

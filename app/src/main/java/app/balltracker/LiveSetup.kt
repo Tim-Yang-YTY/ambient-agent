@@ -17,7 +17,7 @@ internal object LiveSetup {
         val pad=AndeeSkin.dp(a,20)
         val form=LinearLayout(a).apply { orientation=LinearLayout.VERTICAL; setPadding(pad,pad,pad,0) }
         form.addView(TextView(a).apply {
-            text="北京地域 · Qwen3.8 Omni Flash Realtime\n密钥只在本次进程有效。每次在球上选择实时模式后，目标和当前应用的部分控件文字会发给阿里云，可能产生费用。" +
+            text="Qwen Live Harness · 本机桥接\n连接令牌只在本次进程有效。请先在电脑启动 Harness，并通过 adb reverse 连接。Qwen API 密钥由电脑端配置。实时模式会向配置的模型发送麦克风与当前应用画面，可能产生费用。" +
                 (if(Build.VERSION.SDK_INT>=34) "选「窗口」还会发送该应用画面，可能含个人信息。" else "") +
                 "\n轻点顶部状态条停止。请勿用于敏感页面。"
         })
@@ -29,8 +29,7 @@ internal object LiveSetup {
             if(secret) inputType=InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
             form.addView(this)
         }
-        val space=field("Workspace ID")
-        val token=field("DashScope API Key", true)
+        val token=field("本机 Harness 连接令牌（至少32位）", true)
         val dialog=AlertDialog.Builder(a).setTitle("实时指引 · "+if(access==null)"未配置" else "已配置")
             .setView(ScrollView(a).apply { addView(form) }).setNegativeButton("取消",null)
             .setNeutralButton("清除") { _,_ -> access=null; TrackerService.instance?.endLive() }
@@ -38,11 +37,10 @@ internal object LiveSetup {
         dialog.window?.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
         dialog.show()
         dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
-            val url=runCatching { LiveWire.endpoint(space.text.toString().trim()) }.getOrNull()
+            val url="ws://127.0.0.1:19301"
             val key=token.text.toString().trim()
             when {
-                url==null -> space.error="仅填写工作空间 ID"
-                key.length<8 || key.any { it.code !in 33..126 } -> token.error="请检查密钥"
+                key.length<32 || key.any { it.code !in 33..126 } -> token.error="请检查连接令牌"
                 else -> {
                     TrackerService.instance?.endLive()
                     access=Access(url,key)

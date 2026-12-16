@@ -38,7 +38,7 @@ import android.widget.TextView
 internal class AskPanel(
     private val svc: AccessibilityService,
     private val onAsk: (String) -> Unit,
-    private val onLive: (String, String, Boolean) -> Unit,
+    private val onLive: (String) -> Unit = onAsk,
     /** Ball may go back to the edge when the panel is closed without a request. */
     private val onClosed: (Boolean) -> Unit = {},
     /** Bottom of the enlarged ball, for the voice layout under it. */
@@ -66,16 +66,7 @@ internal class AskPanel(
     private var recognizer: SpeechRecognizer? = null
     private var listening = false
     private var panelVoice = false
-    private var mode=0
-    private var owner=""
-    private var modes: AndeeSkin.Segmented?=null
-    private val submitTask = Runnable {
-        val q=pending
-        pending=null
-        if(q!=null) {
-            if(mode==0) onAsk(q) else onLive(q,owner,mode==2)
-        }
-    }
+    private val submitTask = Runnable { pending?.let(onAsk); pending = null }
     private var pending: String? = null
     private var imeNow = 0
 
@@ -96,11 +87,8 @@ internal class AskPanel(
     fun show(voice: Boolean, prefill: String? = null, context: String? = null) {
         main.removeCallbacks(submitTask)
         pending = null
-        owner = svc.rootInActiveWindow?.packageName?.toString().orEmpty()
-        mode=0
         panelVoice = voice
         val card = ensure() ?: return
-        modes?.select(0,notify=false)
         val ctx = contextView
         if (ctx != null) {
             if (context.isNullOrBlank()) {
@@ -169,7 +157,6 @@ internal class AskPanel(
         val h = host ?: return
         main.removeCallbacks(pollIme)
         host = null
-        modes=null
         panelParams = null
         field = null
         hint = null
@@ -187,6 +174,13 @@ internal class AskPanel(
         field = null
         hint = null
         runCatching { wm.removeView(h) }
+    }
+
+    private fun submitLive() {
+        val q = field?.text?.toString()?.trim().orEmpty()
+        if (q.isEmpty()) return
+        hide(restoreBall = false)
+        main.postDelayed({ onLive(q) }, 55L)
     }
 
     private fun submit() {
@@ -276,6 +270,15 @@ internal class AskPanel(
                 setOnClickListener { submit() }
             }
 
+            val liveButton = TextView(svc).apply {
+                text = "实时看屏"
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
+                setTextColor(AndeeSkin.ACCENT)
+                setPadding(dp(8), dp(8), dp(8), dp(8))
+                isClickable = true
+                setOnClickListener { submitLive() }
+            }
+
             val cancel = TextView(svc).apply {
                 text = "取消"
                 setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
@@ -288,21 +291,9 @@ internal class AskPanel(
             row.addView(et, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
             row.addView(micButton, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT))
             row.addView(send, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT))
+            row.addView(liveButton, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT))
             row.addView(cancel, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT))
             contextView?.let { card.addView(it) }
-            if (LiveSetup.access!=null && owner.isNotEmpty() && owner!=svc.packageName) {
-                val options=if(Build.VERSION.SDK_INT>=34) listOf("本地","实时文字","实时窗口") else listOf("本地","实时文字")
-                val picker=AndeeSkin.Segmented(svc,options,0) { i ->
-                    mode=i
-                    caption.text=when(i) {
-                        1 -> "本次向百炼发送目标和部分控件文字"
-                        2 -> "本次共享应用画面和控件文字，避免隐私页面"
-                        else -> "要做什么？"
-                    }
-                }
-                modes=picker
-                card.addView(picker,LinearLayout.LayoutParams(-1,-2).apply { bottomMargin=dp(8) })
-            }
             card.addView(caption)
             card.addView(row)
 

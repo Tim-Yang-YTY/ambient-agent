@@ -4,6 +4,7 @@ import android.accessibilityservice.AccessibilityService
 import android.app.KeyguardManager
 import android.content.res.Configuration
 import android.graphics.Rect
+import android.view.Display
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
@@ -11,6 +12,7 @@ import android.os.PowerManager
 import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
 import android.view.accessibility.AccessibilityWindowInfo
+import android.widget.Toast
 import net.kuafuai.andee.ui.ball.Mood
 import org.json.JSONArray
 import org.json.JSONObject
@@ -71,17 +73,14 @@ class TrackerService : AccessibilityService() {
     private lateinit var apps: Apps
     private var ball: BallOverlay? = null
     private var overlay: GuideOverlay? = null
+    private var live: HarnessSession? = null
+    fun endLive() { live?.stop(); live = null }
     private var guide: GuideController? = null
     private var coach: Coach? = null
     private var nudgeStore: NudgeStore? = null
     private var nudgeUi: NudgeUi? = null
     private var control: ControlServer? = null
     private var ask: AskPanel? = null
-    private var live: LiveGuide? = null
-    fun endLive() {
-        live?.stop()
-        live=null
-    }
 
     // ---- what is in front ----
     private var screenPkg: String? = null
@@ -146,13 +145,21 @@ class TrackerService : AccessibilityService() {
         gc.warmUp()
         ask = AskPanel(
             this,
-            onAsk = { q -> gc.ask(q) },
-            onLive = { q, pkg, visual ->
-                endLive()
-                if (canObserve()) {
+            onAsk = { q ->
+                live?.let { session -> if(session.active) { session.setGoal(q); return@AskPanel } }
+                val pkg = currentAppPackage().orEmpty()
+                if (LiveSetup.access != null && pkg.isNotBlank() && pkg != packageName) {
+                    endLive()
                     gc.dismiss()
-                    nudgeUi?.remove()
-                    live=LiveGuide(this,ov,{ ball },q,visual).also { it.start(pkg) }
+                    live = HarnessSession(this, ov, { ball }, q, true).also { it.start(pkg) }
+                } else gc.ask(q)
+            },
+            onLive = { q ->
+                val pkg=currentAppPackage().orEmpty()
+                if(LiveSetup.access==null) Toast.makeText(this,"先配置实时连接",Toast.LENGTH_SHORT).show()
+                else if(pkg.isNotBlank() && pkg!=packageName) {
+                    endLive(); gc.dismiss()
+                    live=HarnessSession(this,ov,{ ball },q,true).also { it.start(pkg) }
                 }
             },
             onClosed = { restore -> if (restore) ball?.morphBack() },
@@ -183,7 +190,6 @@ class TrackerService : AccessibilityService() {
         nudgeUi = nu
         co.nudges = { n -> nu.post(n) }
         control = ControlServer(controlToken()) { cmd ->
-            if (live?.active == true) return@ControlServer JSONObject().put("ok",false).put("error","live_active")
             if (!canObserve() && cmd.optString("cmd") !in listOf("ping", "status", "clear", "panel_hide"))
                 return@ControlServer JSONObject().put("ok", false).put("error", "paused_or_locked")
             when (cmd.optString("cmd")) {
@@ -287,7 +293,6 @@ class TrackerService : AccessibilityService() {
                 if (!canObserve()) return@tap
                 emit(Events.base("ball.tap").put("home", onHome))
                 ball?.ack()
-                endLive()
                 guide?.dismiss()
                 nudgeUi?.dismissAll()
                 // Typed request: the field belongs at the bottom, under the thumb.
@@ -297,7 +302,6 @@ class TrackerService : AccessibilityService() {
             onDoubleTap = { setPaused(!paused) },
             onLongPress = hold@{
                 if (!canObserve()) return@hold
-                endLive()
                 guide?.dismiss()
                 nudgeUi?.dismissAll()
                 // Voice: the ball leaves the edge, stands at the top and grows;
@@ -348,15 +352,16 @@ class TrackerService : AccessibilityService() {
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
         if (event == null || !::sink.isInitialized || !canObserve()) return
         val pkg = event.packageName?.toString() ?: screenPkg ?: return
+        live?.let { session ->
+            if (event.eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED && !session.owns(pkg)) {
+                endLive()
+            } else if (session.owns(pkg) && event.eventType in listOf(
+                AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED, AccessibilityEvent.TYPE_VIEW_CLICKED,
+                AccessibilityEvent.TYPE_VIEW_SCROLLED, AccessibilityEvent.TYPE_WINDOWS_CHANGED,
+            )) session.changed()
+        }
         if (event.eventType == AccessibilityEvent.TYPE_WINDOWS_CHANGED && guide?.needsRefresh() == true) {
             scheduleReanchor()
-        }
-        if (live?.active == true) {
-            if (event.eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED && !apps.isFurniture(pkg)
-                && pkg == currentAppPackage() && !live!!.owns(pkg)) endLive()
-            else if (live!!.owns(pkg) && (event.eventType==AccessibilityEvent.TYPE_VIEW_CLICKED ||
-                event.eventType==AccessibilityEvent.TYPE_VIEW_SCROLLED)) live?.gesture()
-            else live?.changed()
         }
         if (apps.isSelf(pkg)) return
         when (event.eventType) {
@@ -627,6 +632,13 @@ class TrackerService : AccessibilityService() {
     internal fun windowRoot(): AccessibilityNodeInfo? =
         runCatching { rootInActiveWindow }.getOrNull()
 
+    @android.annotation.TargetApi(30)
+    internal fun takeLiveScreenshot(windowId: Int, executor: java.util.concurrent.Executor,
+        callback: AccessibilityService.TakeScreenshotCallback) {
+        if (Build.VERSION.SDK_INT >= 34) takeScreenshotOfWindow(windowId, executor, callback)
+        else takeScreenshot(Display.DEFAULT_DISPLAY, executor, callback)
+    }
+
     internal fun currentAppPackage(): String? =
         runCatching { rootInActiveWindow?.packageName?.toString() }.getOrNull()
 
@@ -638,7 +650,7 @@ class TrackerService : AccessibilityService() {
 
     /** True while a ring is up: the judge must not stack a second suggestion on top. */
     internal fun guideShowing(): Boolean =
-        live?.active == true || guide?.busy() == true || overlay?.isRinging() == true
+        guide?.busy() == true || overlay?.isRinging() == true
 
     /**
      * When the card may go up (andee's gate, reduced to what a phone can see).

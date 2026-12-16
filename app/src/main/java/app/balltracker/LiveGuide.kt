@@ -5,6 +5,7 @@ import android.graphics.*
 import android.os.*
 import android.util.Base64
 import android.view.*
+import android.view.accessibility.AccessibilityNodeInfo
 import android.widget.*
 import okhttp3.*
 import org.json.JSONObject
@@ -15,7 +16,7 @@ import java.util.concurrent.TimeUnit
 /** One explicit, foreground-app-scoped live session. All transitions run on the main looper. */
 internal class LiveGuide(
     private val svc:TrackerService, private val overlay:GuideOverlay,
-    private val ball:()->BallOverlay?, private val goal:String, private val visual:Boolean
+    private val ball:()->BallOverlay?, private var goal:String, private val visual:Boolean
 ) {
     companion object {
         private val client by lazy { OkHttpClient.Builder().followRedirects(false)
@@ -30,16 +31,34 @@ internal class LiveGuide(
     private var revision=0L
     private var ready=false
     private var waiting=false
+    private var mic:android.media.AudioRecord?=null
+    private var track:android.media.AudioTrack?=null
+    private var audioThread:Thread?=null
+    private val micLock=Any()
+    private var lastFrameAt=0L
     private var committed=false
     private var count=0
     private var lastAt=0L
     private var sent=""
     private var input=""
+    private var lastAction=""
     private val output=StringBuilder()
-    private val timeout=Runnable { stop("实时连接超时，已停止") }
+    private val timeout=Runnable {
+        if(visual && active) { waiting=false; output.setLength(0); status("实时感知中"); main.postDelayed(scan,1000) }
+        else stop("实时连接超时，已停止")
+    }
     private val scan=Runnable { update() }
     var active=true
         private set
+    fun setGoal(next:String) {
+        if(!active || LiveWire.sensitive(next)) { stop("已停止实时指引"); return }
+        goal=next.take(240)
+        sent=""
+        waiting=false
+        output.setLength(0)
+        socket?.send(LiveWire.event("response.cancel").toString())
+        changed()
+    }
     private fun toast(s:String) = Toast.makeText(svc,s,Toast.LENGTH_SHORT).show()
     fun stop(reason:String="") {
         if(!active) return
@@ -47,6 +66,7 @@ internal class LiveGuide(
         input=""
         sent=""
         output.setLength(0)
+        stopMedia()
         main.removeCallbacksAndMessages(null)
         socket?.cancel()
         socket=null
@@ -100,7 +120,8 @@ internal class LiveGuide(
             "session.updated" -> if(!ready) {
                 ready=true
                 main.removeCallbacks(timeout)
-                update()
+                startMedia()
+                if(!visual) update()
             }
             "input_audio_buffer.committed" -> if(committed) {
                 committed=false
@@ -111,6 +132,12 @@ internal class LiveGuide(
                 if(output.length>2048) stop("已忽略过长回复")
             }
             "response.text.done","response.output_text.done" -> if(output.isEmpty()) output.append(o.optString("text"))
+            "response.audio.delta" -> playAudio(o.optString("delta"))
+            "input_audio_buffer.speech_started" -> if(waiting) {
+                waiting=false; main.removeCallbacks(timeout); output.setLength(0)
+                socket?.send(LiveWire.event("response.cancel").toString())
+                status("聆听中")
+            }
             "response.done" -> if(waiting) {
                 val result=o.optJSONObject("response")
                 val responseStatus=result?.optString("status").orEmpty()
@@ -121,9 +148,15 @@ internal class LiveGuide(
                 }
                 main.removeCallbacks(timeout)
                 waiting=false
+                if(visual && output.isEmpty()) { waiting=false; status("实时感知中"); main.post(scan); return }
                 val now=frame() ?: return
                 if(sent!=now.signature) { changed(); return }
-                val reply=LiveWire.parse(output.toString(),now.items.size) ?: return stop("未识别到可靠提示，已停止")
+                val reply=LiveWire.parse(output.toString(),now.items.size) ?: run {
+                    if(visual) { status("实时感知中"); main.post(scan); return }
+                    stop("未识别到可靠提示，已停止"); return
+                }
+                if(visual && reply.action!="guide") { output.setLength(0); waiting=false; status("实时感知中"); main.post(scan); return }
+                if(visual && reply.id<=0) { overlay.say(reply.hint,ball()?.position()?.first ?: 0,ball()?.position()?.second ?: 0,ball()?.sidePx() ?: 120,false,null,now.obstacles); output.setLength(0); waiting=false; status("实时感知中"); main.post(scan); return }
                 if(reply.id<0) return stop("本次指引结束")
                 val target=now.items.getOrNull(reply.id-1)?.bounds
                 val b=ball()
@@ -147,10 +180,75 @@ internal class LiveGuide(
                 }
                 overlay.ring(target)
                 overlay.say(reply.hint,x,y,side,x>dm.widthPixels/2,target,covered)
+                val selected=now.items.getOrNull(reply.id-1)
+                if(selected!=null && LiveActionPolicy.decide(reply.action, selected.label, reply.hint,
+                    now.items.count { it.label==selected.label }, sent==now.signature)==LiveActionPolicy.Decision.CLICK &&
+                    lastAction!=now.signature) {
+                    // Resolve against the current tree again; never execute stored screen coordinates.
+                    val root=svc.windowRoot()
+                    val mapped = MapCatalog.forPackage(owner)?.identify(now.items.map { it.label })
+                    val mappedLabels = mapped?.elements?.map { Goal.norm(it.text) }.orEmpty()
+                    val normalized = Goal.norm(selected.label)
+                    val allowedByMap = mappedLabels.any { normalized.contains(it) || it.contains(normalized) }
+                    if(allowedByMap) {
+                        val matches=mutableListOf<AccessibilityNodeInfo>()
+                        fun visit(node:AccessibilityNodeInfo, depth:Int) {
+                            if(depth>16 || matches.size>1) return
+                            val bounds=Rect()
+                            node.getBoundsInScreen(bounds)
+                            if(node.isVisibleToUser && node.isEnabled && node.isClickable && bounds==selected.bounds) matches.add(node)
+                            for(i in 0 until node.childCount) node.getChild(i)?.let { visit(it,depth+1) }
+                        }
+                        if(root?.packageName?.toString()==owner && root.windowId==now.window) visit(root,0)
+                        if(matches.size==1) {
+                            lastAction=now.signature
+                            if(matches.single().performAction(AccessibilityNodeInfo.ACTION_CLICK)) {
+                                overlay.clear()
+                                status("已点击，核对页面")
+                                main.postDelayed({ if(active) { sent=""; changed() } },750)
+                                return
+                            }
+                        }
+                    }
+                }
                 status("停止")
             }
             "error" -> stop("实时服务返回错误，请检查模型权限和额度")
         }
+    }
+
+    private fun startMedia() {
+        if(svc.checkSelfPermission(android.Manifest.permission.RECORD_AUDIO)!=android.content.pm.PackageManager.PERMISSION_GRANTED) {
+            stop("需要麦克风权限"); return
+        }
+        val min=android.media.AudioRecord.getMinBufferSize(16000,android.media.AudioFormat.CHANNEL_IN_MONO,android.media.AudioFormat.ENCODING_PCM_16BIT)
+        if(min<=0) { stop("麦克风初始化失败"); return }
+        val recorder=runCatching { android.media.AudioRecord(android.media.MediaRecorder.AudioSource.VOICE_RECOGNITION,16000,
+            android.media.AudioFormat.CHANNEL_IN_MONO,android.media.AudioFormat.ENCODING_PCM_16BIT,maxOf(min,4096)) }.getOrNull()
+        if(recorder?.state!=android.media.AudioRecord.STATE_INITIALIZED) { recorder?.release(); stop("麦克风不可用"); return }
+        mic=recorder
+        val outMin=android.media.AudioTrack.getMinBufferSize(24000,android.media.AudioFormat.CHANNEL_OUT_MONO,android.media.AudioFormat.ENCODING_PCM_16BIT)
+        track=runCatching { android.media.AudioTrack(android.media.AudioManager.STREAM_MUSIC,24000,
+            android.media.AudioFormat.CHANNEL_OUT_MONO,android.media.AudioFormat.ENCODING_PCM_16BIT,maxOf(outMin,8192),android.media.AudioTrack.MODE_STREAM) }.getOrNull()
+        recorder.startRecording()
+        audioThread=Thread {
+            val buffer=ByteArray(640)
+            while(active && mic===recorder) {
+                val n=recorder.read(buffer,0,buffer.size)
+                if(n>0) synchronized(micLock) { if(active) send(LiveWire.event("input_audio_buffer.append").put("audio",Base64.encodeToString(buffer.copyOf(n),Base64.NO_WRAP))) }
+            }
+        }.apply { name="ambient-live-audio"; isDaemon=true; start() }
+        if(visual) main.post(scan)
+    }
+    private fun stopMedia() {
+        mic?.let { r-> mic=null; runCatching { r.stop() }; runCatching { r.release() } }
+        audioThread?.interrupt(); audioThread=null
+        track?.let { t-> track=null; runCatching { t.pause() }; runCatching { t.flush() }; runCatching { t.release() } }
+    }
+    private fun playAudio(s:String) {
+        val bytes=runCatching { Base64.decode(s,Base64.DEFAULT) }.getOrNull() ?: return
+        val out=track ?: return
+        runCatching { out.write(bytes,0,bytes.size) }
     }
     fun owns(pkg:String) = pkg==owner
     fun gesture() {
@@ -185,13 +283,25 @@ internal class LiveGuide(
         val items=UiTree.candidates(root,48).filter { !it.editable && LiveWire.safeLabel(it.label) }.take(28)
         return Frame(root.windowId,items,UiTree.obstacles(root),revision)
     }
+
+    @android.annotation.TargetApi(30)
+    internal fun captureWindow(windowId: Int, executor: java.util.concurrent.Executor,
+        callback: AccessibilityService.TakeScreenshotCallback) {
+        svc.takeLiveScreenshot(windowId,executor,callback)
+    }
     private fun update() {
         if(!active || !ready) return
         val f=frame() ?: return
         if(f.signature==sent) return
         overlay.clear()
         if(waiting) return
-        if(!visual && f.items.isEmpty()) { status("等待控件"); return }
+        if(visual) {
+            val delay=lastFrameAt+1000-SystemClock.elapsedRealtime()
+            if(delay>0) { main.postDelayed(scan,delay); return }
+            if(Build.VERSION.SDK_INT>=30) capture(f) else status("需要 Android 11 以上")
+            return
+        }
+        if(f.items.isEmpty()) { status("等待控件"); return }
         val delay=lastAt+(if(visual) 1500 else 750)-SystemClock.elapsedRealtime()
         if(delay>0) { main.postDelayed(scan,delay); return }
         if(++count>24) return stop("已达 24 轮上限")
@@ -202,8 +312,7 @@ internal class LiveGuide(
         lastAt=SystemClock.elapsedRealtime()
         status("分析中")
         main.postDelayed(timeout,16000)
-        if(visual && Build.VERSION.SDK_INT>=34) capture(f)
-        else {
+        if(!visual) {
             send(LiveWire.text(input))
             send(LiveWire.event("response.create"))
         }
@@ -235,16 +344,16 @@ internal class LiveGuide(
                         return@post
                     }
                     val image=Base64.encodeToString(bytes,Base64.NO_WRAP)
-                    val silence=Base64.encodeToString(ByteArray(32000),Base64.NO_WRAP)
-                    repeat(2) {
-                        send(LiveWire.event("input_audio_buffer.append").put("audio",silence))
-                        send(LiveWire.event("input_image_buffer.append").put("image",image))
-                    }
-                    committed=true
-                    send(LiveWire.event("input_audio_buffer.commit"))
+                    lastFrameAt=SystemClock.elapsedRealtime()
+                    send(LiveWire.event("input_image_buffer.append").put("image",image))
+                    send(LiveWire.text(input))
+                    waiting=true
+                    main.postDelayed(timeout,16000)
+                    send(LiveWire.event("response.create"))
+                    main.postDelayed(scan,1000)
                 }
             }
         }
-        runCatching { svc.takeScreenshotOfWindow(f.window,worker,callback) }.onFailure { stop("窗口共享未授权") }
+        runCatching { svc.takeLiveScreenshot(f.window,worker,callback) }.onFailure { stop("窗口共享未授权") }
     }
 }
